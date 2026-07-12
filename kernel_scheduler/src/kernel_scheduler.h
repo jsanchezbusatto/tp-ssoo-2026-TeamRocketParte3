@@ -40,6 +40,7 @@ void cambiar_estado_proceso(t_proceso_pcb *proceso, t_estado_proceso estado_sigu
 void liberar_recursos();
 const char* estado_to_string(t_estado_proceso estado);
 char* solicitar_contenido_a_km(int socket_km, pid_t pid, int direccion_logica, int tamanio);
+void solicitar_escritura_a_km(int socket_km, pid_t pid, int direccion_logica, int tamanio);
 t_proceso_pcb* crear_pcb(pid_t pid, int prioridad);
 t_proceso_pcb* remover_proceso_por_pid(t_list* cola, pid_t pid);
 

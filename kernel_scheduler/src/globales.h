@@ -21,8 +21,15 @@ typedef struct
     char* contenido;
 } t_peticion_stdout;
 
-// Declaraciones de variables globales
-extern t_list *cola_ready;
+typedef struct 
+{
+    pid_t pid;
+    uint32_t tamanio;
+    uint32_t direccion_fisica;
+} t_peticion_stdin;
+
+
+// Declaraciones de variables globales - Colas de estados obsoletas (excepto cola_ready, mutex_cola_ready, cond_cola_ready que se eliminan)
 extern t_list *cola_block;
 extern t_list *cola_exec;
 extern t_list *cola_exit;
@@ -32,6 +39,7 @@ extern t_list *cola_susp_block;
 extern t_list *cola_susp_ready;
 extern t_list *cola_espera_sleep;
 extern t_list *cola_espera_stdout;
+extern t_list *cola_espera_stdin;
 extern t_log *log_ks;
 extern t_log *log_debug_ks;
 extern t_config *config;
@@ -61,6 +69,7 @@ extern pthread_mutex_t mutex_generador_id_io;
 extern pthread_mutex_t mutex_generador_pid;
 extern pthread_mutex_t mutex_sleep;
 extern pthread_mutex_t mutex_stdout;
+extern pthread_mutex_t mutex_stdin;
 extern pthread_mutex_t mutex_cola_susp_block;
 extern pthread_mutex_t mutex_cola_susp_ready;
 extern pthread_cond_t cond_cola_ready;
@@ -68,6 +77,7 @@ extern pthread_cond_t cond_cola_block;
 extern pthread_cond_t cond_lista_cpu_conectadas;
 extern pthread_cond_t cond_sleep;
 extern pthread_cond_t cond_stdout;
+extern pthread_cond_t cond_stdin;
 extern pthread_cond_t cond_cola_susp_ready;
 extern pthread_cond_t cond_cola_susp_block;
 extern sem_t sem_inicializar_proceso;

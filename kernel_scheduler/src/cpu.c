@@ -169,10 +169,8 @@ void *handle_cpu(void *arg)
                 break;
             }
 
-            // proceso->pc = pc_actualizado; // No se recibe el PC actualizado en este syscall
             pthread_mutex_lock(&mutex_cola_block);
             cambiar_estado_proceso(proceso, BLOCK);
-            //Aca deberiamos inicar el temporizador para el timeout
             pid = proceso->pid;
             list_add(cola_block, proceso);
             pthread_mutex_unlock(&mutex_cola_block);
@@ -189,6 +187,43 @@ void *handle_cpu(void *arg)
             char *contenido = solicitar_contenido_a_km(conexion_km, proceso->pid, direccion_logica, tamanio);
 
             enviar_proceso_a_io_stdout(pid, contenido);
+
+            break;
+        }
+        case SYSCALL_STDIN: {
+            t_list *paquete_stdin = recibir_paquete(cpu->socket_cpu);
+
+            pid_t pid;
+            uint32_t tamanio = *(uint32_t *)list_get(paquete_stdin, 0);
+            uint32_t direccion_fisica = *(uint32_t *)list_get(paquete_stdin, 1);
+            list_destroy_and_destroy_elements(paquete_stdin, free);
+
+            pthread_mutex_lock(&mutex_cola_exec);
+            t_proceso_pcb *proceso = remover_proceso_por_pid(cola_exec, cpu->pid_actual);
+            pthread_mutex_unlock(&mutex_cola_exec);
+
+            if (proceso == NULL)
+            {
+                log_error(log_ks, "Error: No se encontró el proceso con PID %d en la cola de EXEC.", cpu->pid_actual);
+                break;
+            }
+
+            pthread_mutex_lock(&mutex_cola_block);
+            cambiar_estado_proceso(proceso, BLOCK);
+            pid = proceso->pid;
+            list_add(cola_block, proceso);
+            pthread_mutex_unlock(&mutex_cola_block);
+
+            iniciar_temporizador_timeout(cpu->pid_actual);
+
+            pthread_mutex_lock(&mutex_lista_cpu_conectadas);
+            cpu->estado = CPU_LIBRE;
+            cpu->pid_actual = -1;
+            pthread_cond_signal(&cond_lista_cpu_conectadas);
+            pthread_mutex_unlock(&mutex_lista_cpu_conectadas);
+            log_debug(log_debug_ks, "## CPU ID<%d> liberada.", cpu->cpu_id);
+
+            enviar_proceso_a_io_stdin(pid, tamanio, direccion_fisica);
 
             break;
         }
@@ -454,4 +489,17 @@ void enviar_proceso_a_io_stdout(pid_t pid, char *contenido)
     
     return;
 }
-// void enviar_peticion_io_stdin(tipo_io tipo, ...parametros restantes)
+
+void enviar_peticion_io_stdin(pid_t pid, uint32_t tamanio, uint32_t direccion_fisica) {
+    t_peticion_stdin *peticion = malloc(sizeof(t_peticion_stdin));
+    peticion->pid = pid;
+    peticion->tamanio = tamanio;
+    peticion->direccion_fisica = direccion_fisica; 
+
+    pthread_mutex_lock(&mutex_stdin);
+    list_add(cola_espera_stdin, peticion);
+    pthread_cond_signal(&cond_stdin);
+    pthread_mutex_unlock(&mutex_stdin);
+
+    return;
+}
