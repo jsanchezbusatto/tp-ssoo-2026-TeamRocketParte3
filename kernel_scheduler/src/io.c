@@ -236,8 +236,8 @@ bool esperar_y_procesar_respuesta_io(t_io* io, pid_t pid_esperado) {
                 return false;
             }
             pid_t pid_recibido = *(pid_t*)list_get(paquete_fin_io_stdin, 0);
-            char* contenido = (char*)list_get(paquete_fin_io_stdin, 1);
-            uint32_t direccion_fisica = *(uint32_t*)list_get(paquete_fin_io_stdin, 2);
+            uint32_t direccion_fisica = *(uint32_t*)list_get(paquete_fin_io_stdin, 1);
+            char* contenido = (char*)list_get(paquete_fin_io_stdin, 2);
 
             list_destroy_and_destroy_elements(paquete_fin_io_stdin, free);
 

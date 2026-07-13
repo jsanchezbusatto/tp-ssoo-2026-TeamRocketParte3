@@ -490,7 +490,7 @@ void enviar_proceso_a_io_stdout(pid_t pid, char *contenido)
     return;
 }
 
-void enviar_peticion_io_stdin(pid_t pid, uint32_t tamanio, uint32_t direccion_fisica) {
+void enviar_proceso_a_io_stdin(pid_t pid, uint32_t tamanio, uint32_t direccion_fisica) {
     t_peticion_stdin *peticion = malloc(sizeof(t_peticion_stdin));
     peticion->pid = pid;
     peticion->tamanio = tamanio;

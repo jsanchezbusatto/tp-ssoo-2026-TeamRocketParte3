@@ -281,26 +281,27 @@ char* solicitar_contenido_a_km(int socket_km, pid_t pid, int direccion_logica, i
     return contenido;
 }
 
-void solicitar_escritura_a_km(int socket_km, pid_t pid, int direccion_fisica, int tamanio) {
-    op_code codigo_operacion = SOLICITAR_ESCRITURA_MEMORIA;  
+void solicitar_escritura_a_km(int socket_km, pid_t pid, uint32_t direccion_fisica, char* contenido)  {
+    op_code codigo_operacion = SOLICITAR_ESCRITURA_MEMORIA;   
+    int cantidad_bytes = strlen(contenido);  
 
     t_paquete *paquete_escritura = crear_paquete(codigo_operacion);
 
     agregar_a_paquete(paquete_escritura, &pid, sizeof(int));
-    agregar_a_paquete(paquete_escritura, &direccion_fisica, sizeof(int));
-    agregar_a_paquete(paquete_escritura, &tamanio, sizeof(int));
+    agregar_a_paquete(paquete_escritura, &direccion_fisica, sizeof(uint32_t));
+    agregar_a_paquete(paquete_escritura, &cantidad_bytes, sizeof(int));
+    agregar_a_paquete(paquete_escritura, contenido, cantidad_bytes);
 
     enviar_paquete_send_all(paquete_escritura, socket_km);
     
     eliminar_paquete(paquete_escritura);
 
-    // ** ACA podriamos recibir que estuvo OK lo de la escritura
-    // op_code respuesta = recibir_operacion(socket_km);
-    // if (respuesta != RESPUESTA_CONTENIDO_MEMORIA) {
-    //     log_error(log_ks, "Error al recibir contenido de Kernel Memory");
-    //     return NULL;
-    // }
+    op_code respuesta = recibir_operacion(socket_km);
+    if (respuesta != RESPUESTA_ESCRITURA_MEMORIA) {
+        log_error(log_ks, "Error al recibir respuesta de escritura en Kernel Memory");
+    }
 
+    return;
 }
 
 void liberar_recursos() {   
