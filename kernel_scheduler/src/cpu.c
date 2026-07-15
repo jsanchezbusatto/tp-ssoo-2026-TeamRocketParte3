@@ -49,6 +49,8 @@ void *handle_cpu(void *arg)
                 break;
             }
 
+            cancelar_hilo_quantum_si_existe(proceso_padre, "SYSCALL_INIT_PROC");
+
             // Liberamos la CPU para que el planificador pueda usarla
             pthread_mutex_lock(&mutex_lista_cpu_conectadas);
             cpu->estado = CPU_LIBRE;
@@ -68,16 +70,9 @@ void *handle_cpu(void *arg)
 
             t_proceso_pcb* pcb_hijo = crear_pcb(pid_hijo, prioridad);
 
-            pthread_mutex_lock(&mutex_cola_ready);
-            
-            cambiar_estado_proceso(proceso_padre, READY);
-            list_add(cola_ready, proceso_padre);
-
-            list_add(cola_ready, pcb_hijo);
-            cambiar_estado_proceso(pcb_hijo, READY);
-
-            pthread_mutex_unlock(&mutex_cola_ready);
-            pthread_cond_signal(&cond_cola_ready);
+            // Usar la nueva función productora genérica para agregar procesos a ready
+            agregar_proceso_a_ready(proceso_padre);
+            agregar_proceso_a_ready(pcb_hijo);
 
             break;
         case SYSCALL_EXIT:
@@ -94,6 +89,8 @@ void *handle_cpu(void *arg)
                 log_error(log_ks, "Error: No se encontró el proceso con PID %d en la cola de EXEC.", cpu->pid_actual);
                 break;
             }
+
+            cancelar_hilo_quantum_si_existe(proceso_exit, "SYSCALL_EXIT");
 
             pthread_mutex_lock(&mutex_lista_cpu_conectadas);
             cpu->estado = CPU_LIBRE;
@@ -127,6 +124,8 @@ void *handle_cpu(void *arg)
                 break;
             }
 
+            cancelar_hilo_quantum_si_existe(proceso, "SYSCALL_SLEEP");
+
             // Actualizar PCB, cambiar estado y mover a la cola de BLOCK
             // la cola de block es gestionada por el planificador de mediano plazo
             pthread_mutex_lock(&mutex_cola_block);
@@ -155,7 +154,7 @@ void *handle_cpu(void *arg)
 
             t_list *paquete_stdout = recibir_paquete(cpu->socket_cpu);
             pid_t pid;
-            uint32_t direccion_logica = *(uint32_t *)list_get(paquete_stdout, 0);
+            uint32_t direccion_fisica = *(uint32_t *)list_get(paquete_stdout, 0);
             uint32_t tamanio = *(uint32_t *)list_get(paquete_stdout, 1);
             list_destroy_and_destroy_elements(paquete_stdout, free);
 
@@ -169,6 +168,9 @@ void *handle_cpu(void *arg)
                 break;
             }
 
+            cancelar_hilo_quantum_si_existe(proceso, "SYSCALL_STDOUT");
+
+            // proceso->pc = pc_actualizado; // No se recibe el PC actualizado en este syscall
             pthread_mutex_lock(&mutex_cola_block);
             cambiar_estado_proceso(proceso, BLOCK);
             pid = proceso->pid;
@@ -184,7 +186,7 @@ void *handle_cpu(void *arg)
             pthread_mutex_unlock(&mutex_lista_cpu_conectadas);
             log_debug(log_debug_ks, "## CPU ID<%d> liberada.", cpu->cpu_id);
 
-            char *contenido = solicitar_contenido_a_km(conexion_km, proceso->pid, direccion_logica, tamanio);
+            char *contenido = solicitar_contenido_a_km(conexion_km, proceso->pid, direccion_fisica, tamanio);
 
             enviar_proceso_a_io_stdout(pid, contenido);
 
@@ -276,11 +278,6 @@ void *handle_cpu(void *arg)
             int id_segmento = *(int*)list_get(paquete_mem_alloc, 0);
             int tamanio_segmento = *(int*)list_get(paquete_mem_alloc, 1);
 
-            if (proceso == NULL) {  
-                log_error(log_ks, "No se encontró el proceso %d en EXEC", pid);
-                break;
-            }
-
             t_paquete *paquete_segmento = crear_paquete(CREACION_DE_SEGMENTO);
             agregar_a_paquete(paquete_segmento, &pid, sizeof(int));
             agregar_a_paquete(paquete_segmento, &id_segmento, sizeof(int));
@@ -293,8 +290,8 @@ void *handle_cpu(void *arg)
             op_code respuesta_km = recibir_operacion(conexion_km);
 
             if (respuesta_km == CREACION_DE_SEGMENTO_OK) {
-                log_debug(log_ks, "La Creacion de Segmento fue exitosa, devolviendo el proceso a la CPU")
-                enviar_proceso_a_cpu(cpu->socket_cpu, proceso->pid);
+                log_debug(log_ks, "La Creacion de Segmento fue exitosa, devolviendo el proceso a la CPU");
+                enviar_proceso_a_cpu(cpu->socket_cpu, pid);
                 break;
             }
 
@@ -311,13 +308,12 @@ void *handle_cpu(void *arg)
                     
                     pthread_mutex_lock(&mutex_cola_exec);
                     t_proceso_pcb* proceso_a_desalojar = remover_proceso_por_pid(cola_exec, cpu_a_desalojar->pid_actual);
-                    //TODO 2. PONER PROCESO EN COLA READY
                     pthread_mutex_unlock(&mutex_cola_exec);
 
-                    pthread_mutex_lock(&mutex_cola_ready);
-                    cambiar_estado_proceso(proceso_a_desalojar, READY);
-                    list_add(cola_ready, proceso_a_desalojar);
-                    pthread_mutex_unlock(&mutex_cola_ready);
+                    if (proceso_a_desalojar != NULL) {
+                        // Usar la nueva función productora genérica para agregar procesos a ready
+                        agregar_proceso_a_ready(proceso_a_desalojar);
+                    }
 
                     send(cpu_a_desalojar->socket_cpu, &(op_code){INTERRUPCION_DESALOJO}, sizeof(op_code), 0);
                 }
@@ -332,13 +328,10 @@ void *handle_cpu(void *arg)
                     break;
                 }                
                  
-                pthread_mutex_lock(&mutex_cola_ready);
-                cambiar_estado_proceso(remover_proceso_por_pid(cola_ready, pid), READY);
-                pthread_mutex_unlock(&mutex_cola_ready);
-
+                // Restaurar el proceso original a ready
                 cpu->estado = CPU_OCUPADA;
                 cpu->pid_actual = pid;
-                enviar_proceso_a_cpu(cpu->socket_cpu, proceso->pid);
+                enviar_proceso_a_cpu(cpu->socket_cpu, pid);
                 
                 pthread_mutex_unlock(&mutex_lista_cpu_conectadas);
                 pthread_cond_signal(&cond_lista_cpu_conectadas);
@@ -346,7 +339,7 @@ void *handle_cpu(void *arg)
                 break;
             }
 
-            log_error(log_ks, "LA CREACION DE SEGMENTO FALLO (EL PROCESO FUE ASESINADO)")
+            log_error(log_ks, "LA CREACION DE SEGMENTO FALLO (EL PROCESO FUE ASESINADO)");
             
             pthread_mutex_lock(&mutex_lista_cpu_conectadas);
             cpu->estado = CPU_LIBRE;
@@ -356,17 +349,111 @@ void *handle_cpu(void *arg)
             log_debug(log_debug_ks, "## CPU ID<%d> liberada.", cpu->cpu_id);
             
             break;
-        case SYSCALL_MEM_FREE:
-        
-            int id_segmento;
-        
-            recv(socket, &id_segmento, sizeof(int), MSG_WAITALL);
-            
-            break;
         case SYSCALL_MUTEX_LOCK:
+        {
+            t_list* paquete_mutex_lock = recibir_paquete(cpu->socket_cpu);
+            char* nombre_mutex = (char*)list_get(paquete_mutex_lock, 0);
+            
+            pid_t pid = cpu->pid_actual;
+
+            pthread_mutex_lock(&mutex_lista_mutex);
+            t_mutex* mutex = buscar_mutex(nombre_mutex);
+
+            if (mutex->estado == 0) { // Mutex libre
+                mutex->estado = 1; // Se lo adueña
+                mutex->pid_proceso = pid;
+                pthread_mutex_unlock(&mutex_lista_mutex);
+
+                log_info(log_ks, "## (%d) - Adquiere Mutex: '%s'. Continúa ejecución.", pid, nombre_mutex);
+
+                // Devuelve el proceso a la CPU para que continúe
+                enviar_proceso_a_cpu(cpu->socket_cpu, pid);
+
+            } else { // Mutex ocupado, bloquear proceso
+                pthread_mutex_lock(&mutex_cola_exec);
+                t_proceso_pcb *proceso = remover_proceso_por_pid(cola_exec, pid);
+                pthread_mutex_unlock(&mutex_cola_exec);
+
+                if (proceso == NULL) {
+                    log_error(log_ks, "Error: No se encontró el PID %d en EXEC para bloquear por mutex.", pid);
+                    pthread_mutex_unlock(&mutex_lista_mutex);
+                    break;
+                }
+
+                cancelar_hilo_quantum_si_existe(proceso, "SYSCALL_MUTEX_LOCK");
+                
+                cambiar_estado_proceso(proceso, BLOCK);
+                list_add(mutex->cola_procesos, proceso);
+                pthread_mutex_unlock(&mutex_lista_mutex);
+
+                iniciar_temporizador_timeout(cpu->pid_actual);
+
+                log_info(log_ks, "## (%d) - Intenta tomar Mutex '%s' y se bloquea.", pid, nombre_mutex);
+
+                // Liberar la CPU
+                pthread_mutex_lock(&mutex_lista_cpu_conectadas);
+                cpu->estado = CPU_LIBRE;
+                cpu->pid_actual = -1;
+                pthread_cond_signal(&cond_lista_cpu_conectadas);
+                pthread_mutex_unlock(&mutex_lista_cpu_conectadas);
+            }
+
+            list_destroy_and_destroy_elements(paquete_mutex_lock, free);
             break;
-        case SYSCALL_MUTEX_UNLOCK:
+        }
+        case SYSCALL_MUTEX_UNLOCK: {
+            t_list* paquete_mutex_unlock = recibir_paquete(cpu->socket_cpu);
+            char* nombre_mutex = (char*)list_get(paquete_mutex_unlock, 0);
+
+            pid_t pid = cpu->pid_actual;
+
+            pthread_mutex_lock(&mutex_lista_mutex);
+            t_mutex* mutex = buscar_mutex(nombre_mutex); 
+
+            if (mutex->pid_proceso != pid) {
+                pthread_mutex_unlock(&mutex_lista_mutex);
+                log_error(log_ks, "## (%d) - Intenta liberar Mutex '%s' que no le pertenece. Se ignora.", pid, nombre_mutex);
+            } else {
+                if (!list_is_empty(mutex->cola_procesos)) {
+                    t_proceso_pcb* desbloqueado = list_remove(mutex->cola_procesos, 0);
+                    mutex->pid_proceso = desbloqueado->pid;
+                    agregar_proceso_a_ready(desbloqueado);
+                } else {
+                    mutex->estado = 0;
+                    mutex->pid_proceso = -1;
+                }
+                pthread_mutex_unlock(&mutex_lista_mutex);
+            }
+            // El proceso que libera el mutex siempre continúa su ejecución
+            enviar_proceso_a_cpu(cpu->socket_cpu, pid);
+            list_destroy_and_destroy_elements(paquete_mutex_unlock, free);
             break;
+        }
+        case SYSCALL_MEM_FREE: {
+            t_list *paquete_mem_free = recibir_paquete(socket_cpu);
+
+            pid_t pid = cpu->pid_actual;
+
+            uint32_t id_segmento = *(uint32_t *)list_get(paquete_mem_free, 0);
+
+            list_destroy_and_destroy_elements(paquete_mem_free, free);
+
+            // Envio soli a km
+            solicitar_mem_free_a_km(conexion_km, pid, id_segmento);
+
+            op_code respuesta_km = recibir_operacion(conexion_km);
+
+            if (respuesta_km == RESPUESTA_MEM_FREE)
+            {
+                log_debug(log_ks, "MEM_FREE exitoso, devolviendo el PID <%d> a la CPU <%d>", pid, cpu->cpu_id);
+
+                enviar_proceso_a_cpu(cpu->socket_cpu, pid);
+
+                break;
+            }
+            log_error(log_ks, "MEM_FREE falló para el PID <%d> - Segmento <%u>", pid, id_segmento);
+            break;
+        }
         case ERROR:
             log_error(log_ks, "CPU FD %d se desconectó. Terminando handle", socket_cpu);
             return NULL;
@@ -441,6 +528,8 @@ const char *operacion_to_string(op_code operacion)
         return "SYSCALL_MUTEX_UNLOCK";
     case SYSCALL_INIT_PROC:
         return "SYSCALL_INIT_PROC";
+    case SYSCALL_MEM_FREE:
+        return "MEM_FREE";
     default:
         return "DESCONOCIDO";
     }
@@ -502,4 +591,30 @@ void enviar_proceso_a_io_stdin(pid_t pid, uint32_t tamanio, uint32_t direccion_f
     pthread_mutex_unlock(&mutex_stdin);
 
     return;
+// void enviar_peticion_io_stdin(tipo_io tipo, ...parametros restantes)
+
+// IMPORTANTE: Debe ser llamada con mutex_lista_mutex bloqueado.
+t_mutex* buscar_mutex(const char* nombre_mutex) {
+    for (int i = 0; i < list_size(lista_mutex); i++) {
+        t_mutex* m = list_get(lista_mutex, i);
+        if (strcmp(m->nombre_mutex, nombre_mutex) == 0) {
+            return m;
+        }
+    }
+
+    // No encontrado, se crea
+    t_mutex* nuevo_mutex = crear_mutex(nombre_mutex);
+
+    log_debug(log_ks, "Mutex '%s' creado.", nombre_mutex);
+    return nuevo_mutex;
+}
+
+t_mutex* crear_mutex(char* nombre_mutex) {
+    t_mutex* nuevo_mutex = malloc(sizeof(t_mutex));
+    nuevo_mutex->nombre_mutex = strdup(nombre_mutex);
+    nuevo_mutex->estado = 0; 
+    nuevo_mutex->pid_proceso = -1;
+    nuevo_mutex->cola_procesos = list_create();
+    list_add(lista_mutex, nuevo_mutex);
+    return nuevo_mutex;
 }
