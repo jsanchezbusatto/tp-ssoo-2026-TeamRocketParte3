@@ -345,6 +345,8 @@ void *handle_cpu(void *arg)
                 list_add(mutex->cola_procesos, proceso);
                 pthread_mutex_unlock(&mutex_lista_mutex);
 
+                iniciar_temporizador_timeout(cpu->pid_actual);
+
                 log_info(log_ks, "## (%d) - Intenta tomar Mutex '%s' y se bloquea.", pid, nombre_mutex);
 
                 // Liberar la CPU

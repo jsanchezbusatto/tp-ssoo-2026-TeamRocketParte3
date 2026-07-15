@@ -71,7 +71,7 @@ void inicializar_ks(int argc, char *argv[]) {
     log_level = log_level_from_string(str_log_level);
 
     log_ks = log_create("scheduler.log", "SCHEDULER", true, log_level);
-    log_debug_ks = log_create("scheduler_debug.log", "SCHEDULER_DEBUG", true, DEBUG);
+    log_debug_ks = log_create("scheduler_debug.log", "SCHEDULER_DEBUG", true, 'DEBUG');
 
     // Inicializar colas de estados (READY ahora es array_colas_ready)
     cola_block = list_create();
@@ -404,7 +404,6 @@ void* temporizador_timeout(void* arg) {
         
     } else {
         // CASO B: El proceso no está en la cola block
-        // Esto significa que finalizar_io() corrio antes que nosotros y ya lo movió a READY
         pthread_mutex_unlock(&mutex_cola_block);
     }
 
